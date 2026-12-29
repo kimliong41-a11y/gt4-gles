@@ -1,0 +1,37 @@
+name: GT4R Android OpenGL ES
+on: workflow_dispatch
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ambil source v0.4.1 beserta engine
+        uses: actions/checkout@v4
+        with:
+          repository: matt-pulsipher/GT4-revisited
+          ref: v0.4.1
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+
+      - name: Pasang NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null || test -d "$ANDROID_HOME/ndk/27.0.12077973"
+
+      - name: Aktifkan renderer OpenGL ES
+        run: |
+          sed -i "s/'-DGT4R_BUILD_TOOLS=OFF',/'-DGT3R_GLES=ON', '-DGT4R_BUILD_TOOLS=OFF',/" android/app/build.gradle
+          grep -q "GT3R_GLES=ON" android/app/build.gradle
+
+      - name: Ambil SDL
+        run: sh android/fetch-sdl.sh
+
+      - name: Bangun APK
+        run: cd android && ./gradlew assembleDebug -Pabis=arm64-v8a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gt4r-opengles
+          path: android/app/build/outputs/apk/debug/*.apk
