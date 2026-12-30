@@ -5,11 +5,10 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     steps:
-      - name: Ambil source v0.4.1 beserta engine
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: matt-pulsipher/GT4-revisited
-          ref: v0.4.1
+          ref: v0.5.0
           submodules: recursive
 
       - uses: actions/setup-java@v4
@@ -17,21 +16,28 @@ jobs:
           distribution: zulu
           java-version: 21
 
-      - name: Pasang NDK
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null || test -d "$ANDROID_HOME/ndk/27.0.12077973"
+      - name: Pasang NDK dan CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null || test -d "$ANDROID_HOME/ndk/27.0.12077973"
 
-      - name: Aktifkan renderer OpenGL ES
+      - name: Aktifkan OpenGL ES
         run: |
           sed -i "s/'-DGT4R_BUILD_TOOLS=OFF',/'-DGT3R_GLES=ON', '-DGT4R_BUILD_TOOLS=OFF',/" android/app/build.gradle
           grep -q "GT3R_GLES=ON" android/app/build.gradle
 
-      - name: Ambil SDL
-        run: sh android/fetch-sdl.sh
+      - name: Pakai kunci tetap
+        env:
+          KUNCI: ${{ secrets.KUNCI_APK }}
+        run: |
+          test -n "$KUNCI"
+          mkdir -p ~/.android
+          echo "$KUNCI" | base64 -d > ~/.android/debug.keystore
 
       - name: Bangun APK
-        run: cd android && ./gradlew assembleDebug -Pabis=arm64-v8a
+        run: |
+          sh android/fetch-sdl.sh
+          cd android && ./gradlew assembleDebug -Pabis=arm64-v8a
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gt4r-opengles
+          name: gt4r-050-opengles
           path: android/app/build/outputs/apk/debug/*.apk
