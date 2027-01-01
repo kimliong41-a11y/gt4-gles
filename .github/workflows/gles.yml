@@ -24,6 +24,27 @@ jobs:
           sed -i "s/'-DGT4R_BUILD_TOOLS=OFF',/'-DGT3R_GLES=ON', '-DGT4R_BUILD_TOOLS=OFF',/" android/app/build.gradle
           grep -q "GT3R_GLES=ON" android/app/build.gradle
 
+      - name: Tambah tombol efek
+        run: |
+          cat > fx.py <<'PY'
+          def edit(p, old, new):
+              s = open(p).read()
+              assert s.count(old) == 1, (p, old, s.count(old))
+              open(p, 'w').write(s.replace(old, new))
+          H='src/gt4r/settings/video.h'; C='src/gt4r/settings/video.cpp'; S='src/gt4r/app/screen_settings.cpp'; R='src/gt4r/app/race_world.cpp'
+          edit(H,'sharp_menu_models = true, texture_packs = true,','sharp_menu_models = true, race_effects = true, race_billboards = true, texture_packs = true,')
+          edit(C,'    v.sharp_menu_models = ','    v.race_effects = c.get(kSection, "race_effects").value_or("on") != "off";\n    v.race_billboards = c.get(kSection, "race_billboards").value_or("on") != "off";\n    v.sharp_menu_models = ')
+          edit(C,'    if (sharp_menu_models != was.sharp_menu_models) ','    if (race_effects != was.race_effects) c.set(kSection, "race_effects", race_effects ? "on" : "off");\n    if (race_billboards != was.race_billboards) c.set(kSection, "race_billboards", race_billboards ? "on" : "off");\n    if (sharp_menu_models != was.sharp_menu_models) ')
+          edit(S,'        rows_.choice("Tire smoke quality",','        rows_.choice("Race effects (next race)", {"Off", "On"}, v.race_effects, [set](size_t i) { set([&](auto& n) { n.race_effects = i == 1; }); });\n        rows_.choice("Trees and crowd cut-outs", {"Off", "On"}, v.race_billboards, [set](size_t i) { set([&](auto& n) { n.race_billboards = i == 1; }); });\n        rows_.choice("Tire smoke quality",')
+          edit(R,'    if (setup.smoke) {\n','    if (setup.smoke && app.video().race_effects) {\n')
+          edit(R,'m.weather_level = gt3r::render::weather_effects_level(app.video().weather_effects, gt3r::platform::is_mobile());','m.weather_level = app.video().race_effects ? gt3r::render::weather_effects_level(app.video().weather_effects, gt3r::platform::is_mobile()) : gt3r::render::WeatherEffects::Off;')
+          edit(R,'if (m.billboards.count() && (','if (app_.video().race_billboards && m.billboards.count() && (')
+          edit(R,'s.wet = m.wet.active() && (','s.wet = app_.video().race_effects && m.wet.active() && (')
+          edit(R,'    m.sun.add(m.overlay,','    if (app_.video().race_effects) m.sun.add(m.overlay,')
+          edit(R,'    m.lamps.add(m.overlay,','    if (app_.video().race_effects) m.lamps.add(m.overlay,')
+          PY
+          python3 fx.py
+
       - name: Pakai kunci tetap
         env:
           KUNCI: ${{ secrets.KUNCI_APK }}
@@ -39,5 +60,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gt4r-050-opengles
+          name: gt4r-050-efek
           path: android/app/build/outputs/apk/debug/*.apk
