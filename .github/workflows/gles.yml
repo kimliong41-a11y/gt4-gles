@@ -23,6 +23,9 @@ jobs:
         run: |
           sed -i "s/'-DGT4R_BUILD_TOOLS=OFF',/'-DGT3R_GLES=ON', '-DGT4R_BUILD_TOOLS=OFF',/" android/app/build.gradle
           grep -q "GT3R_GLES=ON" android/app/build.gradle
+          sed -i "s/applicationIdSuffix '.debug'/applicationIdSuffix '.lowend'/" android/app/build.gradle
+          sed -i "s/GT4R Debug/GT4R Low End/" android/app/src/debug/res/values/strings.xml
+          grep -q "'.lowend'" android/app/build.gradle
 
       - name: Tambah tombol efek
         run: |
@@ -42,6 +45,22 @@ jobs:
           edit(R,'s.wet = m.wet.active() && (','s.wet = app_.video().race_effects && m.wet.active() && (')
           edit(R,'    m.sun.add(m.overlay,','    if (app_.video().race_effects) m.sun.add(m.overlay,')
           edit(R,'    m.lamps.add(m.overlay,','    if (app_.video().race_effects) m.lamps.add(m.overlay,')
+          # Car shadows, car reflections, rear-view mirror
+          A='src/gt4r/app/screen_race.cpp'
+          edit(H,'race_effects = true, race_billboards = true,','race_effects = true, race_billboards = true, race_shadows = true, race_env = true, race_mirror = true,')
+          for k in ('race_shadows','race_env','race_mirror'):
+              edit(C,'    v.sharp_menu_models = ','    v.%s = c.get(kSection, "%s").value_or("on") != "off";\n    v.sharp_menu_models = ' % (k,k))
+              edit(C,'    if (sharp_menu_models != was.sharp_menu_models) ','    if (%s != was.%s) c.set(kSection, "%s", %s ? "on" : "off");\n    if (sharp_menu_models != was.sharp_menu_models) ' % (k,k,k,k))
+          for label,k in (('Car shadows','race_shadows'),('Car reflections','race_env'),('Rear-view mirror','race_mirror')):
+              edit(S,'        rows_.choice("Tire smoke quality",','        rows_.choice("%s", {"Off", "On"}, v.%s, [set](size_t i) { set([&](auto& n) { n.%s = i == 1; }); });\n        rows_.choice("Tire smoke quality",' % (label,k,k))
+          r=open(R).read(); r=r.replace("        car_visuals_[i]->add_shadow_items(","        if (app_.video().race_shadows) car_visuals_[i]->add_shadow_items("); open(R,'w').write(r)
+          edit(R,'car_visuals_[0]->add_shadow_items(m.items, *ghost_state_','if (app_.video().race_shadows) car_visuals_[0]->add_shadow_items(m.items, *ghost_state_')
+          edit(R,'    if (lens_ && lens_->keep_env && v.env_ready) {','    if (!app_.video().race_env) {\n    } else if (lens_ && lens_->keep_env && v.env_ready) {')
+          edit(A,'if (mirror && !world_->pit_camera(','if (mirror && (!app_ || app_->video().race_mirror) && !world_->pit_camera(')
+          # Low-end build: everything above starts Off
+          for k in ('race_effects','race_billboards','race_shadows','race_env','race_mirror'):
+              edit(C,'"%s").value_or("on")' % k,'"%s").value_or("off")' % k)
+              edit(H,'%s = true,' % k,'%s = false,' % k)
           PY
           python3 fx.py
 
@@ -60,5 +79,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gt4r-050-efek
+          name: gt4r-lowend
           path: android/app/build/outputs/apk/debug/*.apk
