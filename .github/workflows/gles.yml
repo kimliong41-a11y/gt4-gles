@@ -8,7 +8,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: matt-pulsipher/GT4-revisited
-          ref: v0.5.0
+          ref: v0.5.1
           submodules: recursive
 
       - uses: actions/setup-java@v4
@@ -26,6 +26,9 @@ jobs:
           sed -i "s/applicationIdSuffix '.debug'/applicationIdSuffix '.lowend'/" android/app/build.gradle
           sed -i "s/GT4R Debug/GT4R Low End/" android/app/src/debug/res/values/strings.xml
           grep -q "'.lowend'" android/app/build.gradle
+          F="-O3 -DNDEBUG -mcpu=cortex-a53"
+          sed -i "s/'-DCMAKE_BUILD_TYPE=RelWithDebInfo'/'-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_C_FLAGS_RELWITHDEBINFO=$F', '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=$F'/" android/app/build.gradle
+          grep -q cortex-a53 android/app/build.gradle
 
       - name: Tambah tombol efek
         run: |
@@ -61,6 +64,21 @@ jobs:
           for k in ('race_effects','race_billboards','race_shadows','race_env','race_mirror'):
               edit(C,'"%s").value_or("on")' % k,'"%s").value_or("off")' % k)
               edit(H,'%s = true,' % k,'%s = false,' % k)
+          # Low-end defaults (a setting the player changed himself still wins)
+          edit(C,'    v.frame_rate_target = gt3r::render::frame_rate_target_setting(c, false);\n','    v.frame_rate_target = gt3r::render::frame_rate_target_setting(c, false);\n    if (!c.get(kSection, "frame_rate_target")) v.frame_rate_target = gt3r::render::FrameRateTarget::Fps30;\n')
+          edit(H,'std::optional<int> msaa;','std::optional<int> msaa = 1;')
+          edit(H,'int anisotropy = 4;','int anisotropy = 1;')
+          edit(C,'"render_scale").value_or("auto")','"render_scale").value_or("0.5")')
+          edit(H,'vsync = true, show_fps = false;','vsync = true, show_fps = true;')
+          # Fog on/off, short view distance, lowest car detail
+          edit(H,'race_mirror = false,','race_mirror = false, race_fog = true, race_short_view = true,')
+          for k in ('race_fog','race_short_view'):
+              edit(C,'    v.sharp_menu_models = ','    v.%s = c.get(kSection, "%s").value_or("on") != "off";\n    v.sharp_menu_models = ' % (k,k))
+              edit(C,'    if (sharp_menu_models != was.sharp_menu_models) ','    if (%s != was.%s) c.set(kSection, "%s", %s ? "on" : "off");\n    if (sharp_menu_models != was.sharp_menu_models) ' % (k,k,k,k))
+          for label,k in (('Fog','race_fog'),('Short view distance','race_short_view')):
+              edit(S,'        rows_.choice("Tire smoke quality",','        rows_.choice("%s", {"Off", "On"}, v.%s, [set](size_t i) { set([&](auto& n) { n.%s = i == 1; }); });\n        rows_.choice("Tire smoke quality",' % (label,k,k))
+          edit(R,'    o = draw_options(*course_, far, !app_.db()->prologue());\n','    o = draw_options(*course_, far, !app_.db()->prologue());\n    if (!app_.video().race_fog) o.fog = false;\n    if (app_.video().race_short_view && !photo && (o.far_clip <= 0 || o.far_clip > 600.0f)) o.far_clip = 600.0f;\n')
+          edit(C,'        v.car_detail = gt3r::render::parse_car_detail(*t);\n','        v.car_detail = gt3r::render::parse_car_detail(*t);\n    else\n        v.car_detail = gt3r::render::CarDetail::Original;\n')
           PY
           python3 fx.py
 
@@ -79,5 +97,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gt4r-lowend
+          name: gt4r-051-lowend2
           path: android/app/build/outputs/apk/debug/*.apk
