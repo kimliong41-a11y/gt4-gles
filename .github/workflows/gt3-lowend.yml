@@ -1,0 +1,105 @@
+name: GT3R Low End
+on: workflow_dispatch
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: matt-pulsipher/GT3-revisited
+          ref: v0.12.1
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+
+      - name: Pasang NDK dan CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null || test -d "$ANDROID_HOME/ndk/27.0.12077973"
+
+      - name: Atur Android
+        run: |
+          G=android/app/build.gradle
+          F="-O3 -DNDEBUG -mcpu=cortex-a53"
+          sed -i "s/'-DGT3R_BUILD_TOOLS=OFF',/'-DGT3R_GLES=ON', '-DGT3R_BUILD_TOOLS=OFF',/" $G
+          sed -i "/^        debug {/a applicationIdSuffix '.lowend'" $G
+          sed -i "s/arguments '-DCMAKE_BUILD_TYPE=RelWithDebInfo'/arguments '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_C_FLAGS_RELWITHDEBINFO=$F', '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=$F'/" $G
+          mkdir -p android/app/src/debug/res/values
+          echo '<resources><string name="app_name">GT3R Low End</string></resources>' > android/app/src/debug/res/values/strings.xml
+          grep -q GT3R_GLES=ON $G
+          grep -q "'.lowend'" $G
+          grep -q cortex-a53 $G
+
+      - name: Tambah fitur low end
+        run: |
+          cat > fx.py <<'PY'
+          def edit(p, old, new):
+              s = open(p).read()
+              assert s.count(old) == 1, (p, old, s.count(old))
+              open(p, 'w').write(s.replace(old, new))
+          A='src/app/'
+          open(A+'lowend.h','w').write('''#pragma once
+          namespace gt3r::lowend { inline bool effects = false, billboards = false, mirror = false, fog = true, short_view = true; }
+          ''')
+          for f in ('screen_race_setup.cpp','screen_race_render.cpp'):
+              s=open(A+f).read(); open(A+f,'w').write(s.replace('#include ','#include "app/lowend.h"\n#include ',1))
+          U=A+'screen_race_setup.cpp'; R=A+'screen_race_render.cpp'; S=A+'screen_settings.cpp'
+          edit(U,'    car_detail_ = app.car_detail();\n','''    car_detail_ = app.car_detail();
+              {
+                  const auto on = [&](const char* k, const char* d) { return app.config().get("video", k).value_or(d) == "on"; };
+                  lowend::effects = on("race_effects", "off"), lowend::billboards = on("race_billboards", "off"), lowend::mirror = on("race_mirror", "off");
+                  lowend::fog = on("race_fog", "on"), lowend::short_view = on("race_short_view", "on");
+              }
+          ''')
+          edit(U,'if (app.gpu()) smoke_.load(','if (app.gpu() && lowend::effects) smoke_.load(')
+          edit(U,'weather_level_ = render::weather_effects_level(render::weather_effects_setting(app.config()), platform::is_mobile());','weather_level_ = lowend::effects ? render::weather_effects_level(render::weather_effects_setting(app.config()), platform::is_mobile()) : render::WeatherEffects::Off;')
+          edit(R,'if (!mirror && sun_disc_.active() &&','if (lowend::effects && !mirror && sun_disc_.active() &&')
+          edit(R,'if (sun_.params().view_flags[size_t(mirror ? ItemsView::Mirror : view)] & 1) {','if (lowend::billboards && (sun_.params().view_flags[size_t(mirror ? ItemsView::Mirror : view)] & 1)) {')
+          edit(R,'if (spark_pass_ && !mirror && sparks_.loaded())','if (lowend::effects && spark_pass_ && !mirror && sparks_.loaded())')
+          edit(R,'if (spark_pass_ && !mirror && leaves_.loaded())','if (lowend::effects && spark_pass_ && !mirror && leaves_.loaded())')
+          edit(R,'if (!mirror && rain_.loaded()) add_rain(','if (lowend::effects && !mirror && rain_.loaded()) add_rain(')
+          edit(R,'                             bool half) {\n    const CameraRig& cam = p2 ? camera2_ : camera_;\n    const CustomCamera* custom','                             bool half) {\n    if (!lowend::mirror) return;\n    const CameraRig& cam = p2 ? camera2_ : camera_;\n    const CustomCamera* custom')
+          edit(R,'    o.ambient = 0.5f;\n    o.light_dir','''    if (!lowend::fog) o.fog = false, o.fog_gt3 = false;
+              if (lowend::short_view && (o.far_clip <= 0 || o.far_clip > 400.0f)) o.far_clip = 400.0f, o.draw_distance = 0;
+              o.ambient = 0.5f;
+              o.light_dir''')
+          rows=''
+          for name,key,d,desc in (('Race effects','race_effects','off','Smoke, sparks, leaves, rain and sun glare.'),('Trees and crowd cut-outs','race_billboards','off','Flat trees and people beside the road.'),('Rear-view mirror','race_mirror','off','The mirror at the top of the screen.'),('Fog','race_fog','on','Distance haze. Little effect on speed.'),('Short view distance','race_short_view','on','Draws the scenery only up to about 400 m.')):
+              rows+='''        toggle("%s", "%s Takes effect next race.", cfg.get("video", "%s").value_or("%s") == "on",
+                         [a](bool v) { a->config().set("video", "%s", v ? "on" : "off"); a->save_config(); });
+          ''' % (name,desc,key,d,key)
+          edit(S,'        // Auto sits among the fixed sizes', rows+'        // Auto sits among the fixed sizes')
+          edit(S,'{"0.5", "0.6", "0.7",','{"0.3", "0.4", "0.5", "0.6", "0.7",')
+          edit('src/platform/render_scale.cpp','std::clamp(v, 0.5f, kMaxRenderScale)','std::clamp(v, 0.3f, kMaxRenderScale)')
+          edit('src/platform/render_scale.h','kMinRenderScale = 0.35f;','kMinRenderScale = 0.3f;')
+          edit('src/render/view3d.cpp','ctx_.render_ceiling()), 0.5f, limit)','ctx_.render_ceiling()), 0.3f, limit)')
+          # Low-end defaults: written only where the player has no setting of his own
+          edit(A+'app.cpp','    if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy','''    for (const auto& [k, d] : {std::pair{"render_scale", "0.4"}, {"dynamic_resolution", "off"}, {"frame_rate_target", "30"},
+                                         {"anisotropy", "1"}, {"car_reflections", "off"}, {"car_shadows", "off"}, {"show_fps", "on"}})
+                  if (!config_.get("video", k)) config_.set("video", k, d);
+              if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy''')
+          edit('src/render/video_settings.cpp',': platform::default_msaa(mobile);',': 1;')
+          PY
+          python3 fx.py
+
+      - name: Bangun APK
+        run: |
+          sh android/fetch-sdl.sh
+          cd android && ./gradlew assembleDebug -Pabis=arm64-v8a
+
+      - name: Tanda tangani dengan kunci tetap
+        env:
+          KUNCI: ${{ secrets.KUNCI_APK }}
+        run: |
+          test -n "$KUNCI"
+          echo "$KUNCI" | base64 -d > /tmp/kunci.p12
+          S=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          $S sign --ks /tmp/kunci.p12 --ks-pass pass:android --ks-key-alias androiddebugkey android/app/build/outputs/apk/debug/*.apk
+          $S verify --print-certs android/app/build/outputs/apk/debug/*.apk | grep -i d1eabb3f
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gt3r-lowend
+          path: android/app/build/outputs/apk/debug/*.apk
